@@ -10,12 +10,6 @@ enum class Metric(val csvName: String) {
     /** SC-008: da foto tirada até a transação aprovada na carteira e enviada (inclui o tempo na carteira). */
     CAPTURE_TO_SUBMITTED("captura_ate_envio"),
 
-    /**
-     * 030 SC-004: do toque no disparador até a foto gravada na galeria e no acervo, com `outcome`
-     * `com_localizacao` ou `sem_localizacao`.
-     */
-    CAPTURE_TO_SAVED("captura_ate_galeria"),
-
     /** Como [CAPTURE_TO_SUBMITTED], a partir de "Salvar e registrar" no Editor. */
     EDIT_TO_SUBMITTED("edicao_ate_envio"),
 

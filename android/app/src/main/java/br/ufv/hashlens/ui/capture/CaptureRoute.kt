@@ -19,14 +19,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import androidx.lifecycle.compose.LifecycleResumeEffect
-import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import br.ufv.hashlens.ui.common.LocationPermissionState
 import br.ufv.hashlens.ui.common.PermissionStatus
 import br.ufv.hashlens.ui.common.rememberCameraPermissionState
-import br.ufv.hashlens.ui.common.rememberLocationPermissionState
 
 /**
  * Rota "Registrar foto": câmera e, depois da foto, o Acompanhamento do registro, na mesma tela
@@ -43,19 +39,26 @@ fun CaptureRoute(
 ) {
     val state by viewModel.ui.collectAsStateWithLifecycle()
     val permission = rememberCameraPermissionState()
-    val locationPermission = rememberLocationPermissionState(viewModel::onLocationPermissionResult)
     val camera = rememberCameraController()
     val snackbar = remember { SnackbarHostState() }
+    val resources = LocalResources.current
+    val uriHandler = LocalUriHandler.current
 
-    CaptureEffects(viewModel, snackbar, locationPermission, onClose, onViewRecord)
+    LaunchedEffect(Unit) {
+        viewModel.effects.collect { effect ->
+            when (effect) {
+                CaptureEffect.Close -> onClose()
+                is CaptureEffect.OpenUrl -> uriHandler.openUri(effect.url)
+                is CaptureEffect.ViewRecord -> onViewRecord(effect.recordId)
+                is CaptureEffect.Notice -> snackbar.showSnackbar(
+                    effect.arg?.let { resources.getString(effect.text, it) } ?: resources.getString(effect.text)
+                )
+            }
+        }
+    }
     // Primeira vez: pede direto, sem explicação (ux.md §4.4)
     LaunchedEffect(permission.status) {
         if (permission.status == PermissionStatus.NotRequested) permission.request()
-    }
-    // Ao abrir e ao voltar das configurações: a permissão de localização pode ter mudado
-    LifecycleResumeEffect(locationPermission) {
-        viewModel.onLocationPermissionChanged(locationPermission.current)
-        onPauseOrDispose { }
     }
     BackHandler { onClose() }
 
@@ -65,11 +68,6 @@ fun CaptureRoute(
             RegistrationProgressScreen(progress, onAction = viewModel::onProgressAction)
         } else {
             val granted = permission.status == PermissionStatus.Granted
-            // Localização só com a câmera na tela: para no ON_STOP e com o Acompanhamento por cima
-            LifecycleStartEffect(viewModel) {
-                viewModel.onCameraVisible(true)
-                onStopOrDispose { viewModel.onCameraVisible(false) }
-            }
             BindCamera(camera, state.lens, state.camera.flash, enabled = granted, viewModel = viewModel)
             CaptureScreen(
                 state = state.camera.withPermission(permission.status),
@@ -99,33 +97,6 @@ fun CaptureRoute(
                 .align(Alignment.BottomCenter)
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         )
-    }
-}
-
-/** Efeitos do [CaptureViewModel]: navegação, avisos e o pedido de permissão de localização. */
-@Composable
-private fun CaptureEffects(
-    viewModel: CaptureViewModel,
-    snackbar: SnackbarHostState,
-    locationPermission: LocationPermissionState,
-    onClose: () -> Unit,
-    onViewRecord: (recordId: Long) -> Unit
-) {
-    val resources = LocalResources.current
-    val uriHandler = LocalUriHandler.current
-    LaunchedEffect(Unit) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                CaptureEffect.Close -> onClose()
-                is CaptureEffect.OpenUrl -> uriHandler.openUri(effect.url)
-                is CaptureEffect.ViewRecord -> onViewRecord(effect.recordId)
-                is CaptureEffect.Notice -> snackbar.showSnackbar(
-                    effect.arg?.let { resources.getString(effect.text, it) } ?: resources.getString(effect.text)
-                )
-                CaptureEffect.RequestLocationPermission -> locationPermission.request()
-                CaptureEffect.OpenAppSettings -> locationPermission.openSettings()
-            }
-        }
     }
 }
 

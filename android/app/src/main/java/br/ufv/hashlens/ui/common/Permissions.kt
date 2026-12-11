@@ -23,7 +23,6 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import br.ufv.hashlens.R
-import br.ufv.hashlens.data.location.LocationPermission
 
 /** Situação de uma permissão em tempo de execução, do ponto de vista da tela. */
 enum class PermissionStatus {
@@ -51,27 +50,6 @@ enum class PermissionStatus {
             PermanentlyDenied -> PermissionExplanation(
                 title = R.string.camera_permission_title,
                 message = R.string.camera_permission_message_settings,
-                action = R.string.permission_open_settings,
-                opensSettings = true
-            )
-        }
-
-    /**
-     * Aviso da localização negada, depois do pedido (030 contracts/ui-states.md §2); `null` quando
-     * não há o que avisar. A câmera mostra só a mensagem e a ação, numa faixa sobre o visor.
-     */
-    val locationExplanation: PermissionExplanation?
-        get() = when (this) {
-            Granted, NotRequested -> null
-            Denied -> PermissionExplanation(
-                title = R.string.location_explanation_title,
-                message = R.string.location_permission_denied,
-                action = R.string.location_permission_allow,
-                opensSettings = false
-            )
-            PermanentlyDenied -> PermissionExplanation(
-                title = R.string.location_explanation_title,
-                message = R.string.location_permission_denied,
                 action = R.string.permission_open_settings,
                 opensSettings = true
             )
@@ -148,67 +126,6 @@ fun rememberPermissionState(permission: String): PermissionState {
     }
     return state
 }
-
-/**
- * Permissão de localização da câmera (030 research R5): `ACCESS_FINE_LOCATION` e
- * `ACCESS_COARSE_LOCATION` pedidas juntas, para a pessoa poder escolher "aproximada" (Android 12+).
- */
-@Stable
-class LocationPermissionState internal constructor(
-    private val read: () -> LocationPermission,
-    private val onRequest: () -> Unit,
-    private val onOpenSettings: () -> Unit
-) {
-    /** Permissão concedida agora (lida de novo a cada chamada). */
-    val current: LocationPermission get() = read()
-
-    fun request() = onRequest()
-
-    fun openSettings() = onOpenSettings()
-}
-
-/**
- * @param onResult resposta ao pedido: a permissão concedida e, se negada, se ainda dá para pedir de
- *   novo ([PermissionStatus.Denied]) ou só pelas configurações ([PermissionStatus.PermanentlyDenied]).
- */
-@Composable
-fun rememberLocationPermissionState(onResult: (LocationPermission, PermissionStatus) -> Unit): LocationPermissionState {
-    val context = LocalContext.current
-    val read = { context.locationPermission() }
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        val permission = read()
-        val status = PermissionStatus.of(
-            granted = permission != LocationPermission.None,
-            requested = true,
-            shouldShowRationale = LOCATION_PERMISSIONS.any { context.shouldShowRationale(it) }
-        )
-        onResult(permission, status)
-    }
-    return remember(context) {
-        LocationPermissionState(
-            read = read,
-            onRequest = { launcher.launch(LOCATION_PERMISSIONS) },
-            onOpenSettings = { context.startActivity(appSettingsIntent(context.packageName)) }
-        )
-    }
-}
-
-private val LOCATION_PERMISSIONS = arrayOf(
-    Manifest.permission.ACCESS_FINE_LOCATION,
-    Manifest.permission.ACCESS_COARSE_LOCATION
-)
-
-private fun Context.locationPermission(): LocationPermission = when {
-    isGranted(Manifest.permission.ACCESS_FINE_LOCATION) -> LocationPermission.Precise
-    isGranted(Manifest.permission.ACCESS_COARSE_LOCATION) -> LocationPermission.Approximate
-    else -> LocationPermission.None
-}
-
-private fun Context.isGranted(permission: String) =
-    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-private fun Context.shouldShowRationale(permission: String) =
-    findActivity()?.let { ActivityCompat.shouldShowRequestPermissionRationale(it, permission) } ?: false
 
 /** Tela de detalhes do app nas configurações do sistema, onde se concede a permissão negada de vez. */
 fun appSettingsIntent(packageName: String): Intent =

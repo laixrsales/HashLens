@@ -23,7 +23,6 @@ import br.ufv.hashlens.data.local.RegistrationStatus
 import br.ufv.hashlens.data.wallet.WalletException
 import br.ufv.hashlens.data.wallet.WalletSession
 import br.ufv.hashlens.domain.model.AttesterUnavailableException
-import br.ufv.hashlens.domain.model.CaptureLocation
 import br.ufv.hashlens.domain.model.DeviceNotEligibleException
 import br.ufv.hashlens.domain.model.NotEligibleReason
 import br.ufv.hashlens.domain.model.PHash
@@ -56,9 +55,6 @@ import org.robolectric.annotation.Config
  * T042: captura → galeria → releitura → vínculo → assinatura → carteira (plan "Captura", research R8,
  * data-model §2.3). Usa o [RegisterLocalImageUseCase] real sobre um Room em memória; codificação,
  * pHash (OpenCV nativo), galeria, contrato, Keystore e carteira são falsos.
- *
- * 030/T011: com `location`, o encoder recebe a mesma localização e a linha do acervo fica com
- * `hasLocation = true`; o restante do fluxo não muda.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class)
@@ -130,50 +126,6 @@ class CaptureAndRegisterUseCaseTest {
             signatureHex shouldBe SIGNATURE.toHexString()
             failureReason.shouldBeNull()
         }
-    }
-
-    @Test
-    fun `sem localização a linha do acervo fica sem a flag`() = runTest {
-        happyPath()
-
-        useCase(photo, ROTATION, WALLET)
-
-        onlyImage().hasLocation shouldBe false
-    }
-
-    @Test
-    fun `com localização passa a mesma ao encoder e marca a linha do acervo`() = runTest {
-        happyPath()
-        every { encoder.encode(photo, ROTATION, any(), LOCATION) } returns JPEG
-
-        val result = useCase(photo, ROTATION, WALLET, LOCATION)
-
-        val image = onlyImage()
-        result shouldBe CaptureResult.Submitted(localId = image.localId, txHash = TX)
-        image.hasLocation shouldBe true
-        image.status shouldBe RegistrationStatus.PENDING
-        coVerify(exactly = 1) { encoder.encode(photo, ROTATION, any(), LOCATION) }
-        coVerify(exactly = 0) { encoder.encode(photo, ROTATION, any(), null) }
-        // O registro on-chain é o mesmo de uma captura sem localização: só o SHA-256 muda
-        coVerify(exactly = 1) {
-            wallet.sendTransaction(CONTRACT, RegistryTxBuilder.registerCapture(SHA, PHASH, DEVICE_ID, SIGNATURE))
-        }
-    }
-
-    @Test
-    fun `com localização a releitura divergente também aborta com HASH_MISMATCH`() = runTest {
-        happyPath()
-        every { encoder.encode(photo, ROTATION, any(), LOCATION) } returns JPEG
-        coEvery { gallery.read(uri) } returns JPEG + byteArrayOf(0)
-
-        val result = useCase(photo, ROTATION, WALLET, LOCATION)
-
-        val image = onlyImage()
-        result shouldBe CaptureResult.Failed(localId = image.localId, reason = FailureReason.HASH_MISMATCH)
-        // O arquivo na galeria tem a localização, mesmo sem registro
-        image.hasLocation shouldBe true
-        coVerify(exactly = 0) { ensureDeviceBound(any(), any()) }
-        coVerify(exactly = 0) { wallet.sendTransaction(any(), any()) }
     }
 
     @Test
@@ -378,6 +330,5 @@ class CaptureAndRegisterUseCaseTest {
         val GAS: BigInteger = BigInteger.valueOf(200_000)
         val ENOUGH = TxCost(gasLimit = GAS, gasPrice = BigInteger.TEN, balance = BigInteger.TEN.pow(18))
         val NOT_ENOUGH = TxCost(gasLimit = GAS, gasPrice = BigInteger.TEN, balance = BigInteger.ONE)
-        val LOCATION = CaptureLocation(-20.757125, -42.874461, 4.32f, Instant.parse("2026-10-09T17:59:58Z"))
     }
 }
