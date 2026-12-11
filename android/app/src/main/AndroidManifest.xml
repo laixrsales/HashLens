@@ -10,6 +10,9 @@
     <uses-permission
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
+    <!-- Localização opcional na captura, só pedida ao ligar a opção (030 FR-005) -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
 
     <uses-feature
         android:name="android.hardware.camera.any"
@@ -20,6 +23,11 @@
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="wc" />
+        </intent>
+        <!-- Saber se há um aplicativo de mapas para o "Ver no mapa" da verificação (030 research R8) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
         </intent>
     </queries>
 

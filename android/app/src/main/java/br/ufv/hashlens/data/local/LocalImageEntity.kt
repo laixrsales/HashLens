@@ -1,5 +1,6 @@
 package br.ufv.hashlens.data.local
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -42,5 +43,11 @@ data class LocalImageEntity(
     /** Epoch ms. */
     val createdAt: Long,
     /** Falso se o arquivo foi removido da galeria. */
-    val fileAvailable: Boolean = true
+    val fileAvailable: Boolean = true,
+    /**
+     * `true` só para capturas gravadas com `CaptureLocation`; edições sempre `false`
+     * (030 data-model §4). Indica no acervo as fotos com localização no arquivo.
+     */
+    @ColumnInfo(defaultValue = "0")
+    val hasLocation: Boolean = false
 )

@@ -35,7 +35,7 @@ T001 nesta feature; em mensagens de commit, cite `030/T0xx`.
 
 **Purpose**: permissões e consultas do manifesto. Nenhuma dependência nova (research R2).
 
-- [ ] T001 Declarar `ACCESS_FINE_LOCATION` e `ACCESS_COARSE_LOCATION` em `android/app/src/main/AndroidManifest.xml`, com comentário no padrão do arquivo ("Localização opcional na captura, só pedida ao ligar a opção (030 FR-005)"), e acrescentar em `<queries>` um `<intent>` com `ACTION_VIEW` e `<data android:scheme="geo" />` para o "Ver no mapa" (research R8)
+- [X] T001 Declarar `ACCESS_FINE_LOCATION` e `ACCESS_COARSE_LOCATION` em `android/app/src/main/AndroidManifest.xml`, com comentário no padrão do arquivo ("Localização opcional na captura, só pedida ao ligar a opção (030 FR-005)"), e acrescentar em `<queries>` um `<intent>` com `ACTION_VIEW` e `<data android:scheme="geo" />` para o "Ver no mapa" (research R8)
 
 **Checkpoint**: `./gradlew :app:assembleDebug` verde.
 
@@ -50,19 +50,19 @@ acervo, usados pelas três histórias.
 
 ### Modelos de domínio
 
-- [ ] T002 [P] Criar `$PKG/domain/model/CaptureLocation.kt` conforme `$SPEC/data-model.md` §1: `latitude: Double` ("−90..90"), `longitude: Double` ("−180..180"), `accuracyMeters: Float` ("> 0 (obrigatória; sem precisão, não é válida)"), `fixedAt: Instant`, com `require` nos limites
-- [ ] T003 [P] Criar `$PKG/domain/model/FileLocation.kt` conforme `$SPEC/data-model.md` §2: `latitude`, `longitude` obrigatórios, `accuracyMeters: Float?` ("`null` se a tag não existe"), `fixedAt: Instant?` ("`null` se data ou hora GPS não existem")
+- [X] T002 [P] Criar `$PKG/domain/model/CaptureLocation.kt` conforme `$SPEC/data-model.md` §1: `latitude: Double` ("−90..90"), `longitude: Double` ("−180..180"), `accuracyMeters: Float` ("> 0 (obrigatória; sem precisão, não é válida)"), `fixedAt: Instant`, com `require` nos limites
+- [X] T003 [P] Criar `$PKG/domain/model/FileLocation.kt` conforme `$SPEC/data-model.md` §2: `latitude`, `longitude` obrigatórios, `accuracyMeters: Float?` ("`null` se a tag não existe"), `fixedAt: Instant?` ("`null` se data ou hora GPS não existem")
 
 ### Tags de localização (test-first)
 
-- [ ] T004 Teste `$TEST/core/imaging/ExifLocationTest.kt` (Robolectric, `@GraphicsMode(NATIVE)`, `@Config(application = Application::class)`, como `JpegEncoderTest`): escrever num JPEG temporário e reler com `ExifInterface` cada vetor de `$SPEC/contracts/exif-location.md` §6, conferindo as strings exatas de `GPSLatitude`/`Ref`, `GPSLongitude`/`Ref`, `GPSHPositioningError` (arredondada para cima), `GPSDateStamp`, `GPSTimeStamp` (segundos truncados), `GPSVersionID = 2.3.0.0` e `GPSMapDatum = WGS-84`; ausência de `GPSAltitude`, `GPSSpeed`, `GPSImgDirection` e `GPSProcessingMethod`; leitura (`read(bytes): FileLocation?`) devolvendo os valores dos vetores com tolerância de 0,001″, `null` sem as tags de latitude/longitude, e `accuracyMeters`/`fixedAt` nulos quando as tags opcionais faltam (§4). Confirmar uma vez os valores com `exiftool` e anotar no KDoc do teste
-- [ ] T005 Implementar `$PKG/core/imaging/ExifLocation.kt` (`write(exif: ExifInterface, location: CaptureLocation)` e `read(bytes: ByteArray): FileLocation?`) seguindo `$SPEC/contracts/exif-location.md` §2 e §4, sem usar `ExifInterface.setGpsInfo` (research R4), até T004 passar
-- [ ] T006 Estender `$TEST/core/imaging/JpegEncoderTest.kt`: `encode(..., location = null)` continua sem nenhuma tag do IFD GPS (regressão do SC-001); `encode(..., location)` grava as tags de T004 junto de `DateTimeOriginal`, `OffsetTimeOriginal`, `Software` e `Orientation`; o pHash dos dois arquivos é igual para o mesmo bitmap e o SHA-256 é diferente
-- [ ] T007 Acrescentar `location: CaptureLocation? = null` a `JpegEncoder.encode` em `$PKG/core/imaging/JpegEncoder.kt`, chamando `ExifLocation.write` antes do `saveAttributes()`, e atualizar o KDoc (o arquivo só carrega localização quando a pessoa escolhe; aponta para `$SPEC/contracts/exif-location.md`) até T006 passar; `EditRenderer` continua chamando sem `location`
+- [X] T004 Teste `$TEST/core/imaging/ExifLocationTest.kt` (Robolectric, `@GraphicsMode(NATIVE)`, `@Config(application = Application::class)`, como `JpegEncoderTest`): escrever num JPEG temporário e reler com `ExifInterface` cada vetor de `$SPEC/contracts/exif-location.md` §6, conferindo as strings exatas de `GPSLatitude`/`Ref`, `GPSLongitude`/`Ref`, `GPSHPositioningError` (arredondada para cima), `GPSDateStamp`, `GPSTimeStamp` (segundos truncados), `GPSVersionID = 2.3.0.0` e `GPSMapDatum = WGS-84`; ausência de `GPSAltitude`, `GPSSpeed`, `GPSImgDirection` e `GPSProcessingMethod`; leitura (`read(bytes): FileLocation?`) devolvendo os valores dos vetores com tolerância de 0,001″, `null` sem as tags de latitude/longitude, e `accuracyMeters`/`fixedAt` nulos quando as tags opcionais faltam (§4). Confirmar uma vez os valores com `exiftool` e anotar no KDoc do teste
+- [X] T005 Implementar `$PKG/core/imaging/ExifLocation.kt` (`write(exif: ExifInterface, location: CaptureLocation)` e `read(bytes: ByteArray): FileLocation?`) seguindo `$SPEC/contracts/exif-location.md` §2 e §4, sem usar `ExifInterface.setGpsInfo` (research R4), até T004 passar
+- [X] T006 Estender `$TEST/core/imaging/JpegEncoderTest.kt`: `encode(..., location = null)` continua sem nenhuma tag do IFD GPS (regressão do SC-001); `encode(..., location)` grava as tags de T004 junto de `DateTimeOriginal`, `OffsetTimeOriginal`, `Software` e `Orientation`; o pHash dos dois arquivos é igual para o mesmo bitmap e o SHA-256 é diferente
+- [X] T007 Acrescentar `location: CaptureLocation? = null` a `JpegEncoder.encode` em `$PKG/core/imaging/JpegEncoder.kt`, chamando `ExifLocation.write` antes do `saveAttributes()`, e atualizar o KDoc (o arquivo só carrega localização quando a pessoa escolhe; aponta para `$SPEC/contracts/exif-location.md`) até T006 passar; `EditRenderer` continua chamando sem `location`
 
 ### Flag do acervo
 
-- [ ] T008 [P] Acrescentar `hasLocation: Boolean = false` a `$PKG/data/local/LocalImageEntity.kt` com `@ColumnInfo(defaultValue = "0")` e KDoc ("`true` só para capturas gravadas com `CaptureLocation`; edições sempre `false`", `$SPEC/data-model.md` §4); subir `$PKG/data/local/AppDatabase.kt` para `version = 3` com `AutoMigration(from = 2, to = 3)`; gerar `android/app/schemas/br.ufv.hashlens.data.local.AppDatabase/3.json`; estender `$ITEST/data/local/MigrationTest.kt` com 2 → 3 (linhas existentes ficam `hasLocation = false`, sem perda de dados)
+- [X] T008 [P] Acrescentar `hasLocation: Boolean = false` a `$PKG/data/local/LocalImageEntity.kt` com `@ColumnInfo(defaultValue = "0")` e KDoc ("`true` só para capturas gravadas com `CaptureLocation`; edições sempre `false`", `$SPEC/data-model.md` §4); subir `$PKG/data/local/AppDatabase.kt` para `version = 3` com `AutoMigration(from = 2, to = 3)`; gerar `android/app/schemas/br.ufv.hashlens.data.local.AppDatabase/3.json`; estender `$ITEST/data/local/MigrationTest.kt` com 2 → 3 (linhas existentes ficam `hasLocation = false`, sem perda de dados)
 
 **Checkpoint**: `./gradlew :app:testDebugUnitTest` verde; vetores de `exif-location.md` §6 conferidos.
 
