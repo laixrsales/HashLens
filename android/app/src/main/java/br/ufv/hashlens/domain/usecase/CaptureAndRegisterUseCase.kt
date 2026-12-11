@@ -13,7 +13,6 @@ import br.ufv.hashlens.data.local.LocalImageDao
 import br.ufv.hashlens.data.local.LocalImageEntity
 import br.ufv.hashlens.data.local.RegistrationStatus
 import br.ufv.hashlens.di.DefaultDispatcher
-import br.ufv.hashlens.domain.model.CaptureLocation
 import br.ufv.hashlens.domain.model.NotEligibleReason
 import br.ufv.hashlens.domain.model.Sha256
 import java.time.Clock
@@ -70,9 +69,6 @@ sealed interface CaptureResult {
  *
  * Os identificadores registrados são os dos bytes relidos da galeria. Se a releitura divergir, nada
  * é assinado (`FAILED(HASH_MISMATCH)`).
- *
- * Com a localização escolhida pela pessoa (030), ela entra no arquivo antes do SHA-256 e a linha do
- * acervo fica com `hasLocation`; o registro on-chain é o mesmo.
  */
 class CaptureAndRegisterUseCase @Inject constructor(
     private val encoder: JpegEncoder,
@@ -89,19 +85,17 @@ class CaptureAndRegisterUseCase @Inject constructor(
     /**
      * @param rotationDegrees rotação informada pela câmera (0, 90, 180 ou 270).
      * @param walletAddress carteira conectada que assina o registro.
-     * @param location localização válida no toque do disparador, só com a opção ligada (030 FR-008).
      * @param onProgress etapas avisadas enquanto o registro não termina (foto salva, vínculo, carteira).
      */
     suspend operator fun invoke(
         photo: Bitmap,
         rotationDegrees: Int,
         walletAddress: String,
-        location: CaptureLocation? = null,
         onProgress: (RegistrationProgress) -> Unit = {}
     ): CaptureResult {
         val capturedAt = ZonedDateTime.ofInstant(clock.instant(), ZoneId.systemDefault())
         val (jpeg, sha256, pHash) = withContext(defaultDispatcher) {
-            val bytes = encoder.encode(photo, rotationDegrees, capturedAt, location)
+            val bytes = encoder.encode(photo, rotationDegrees, capturedAt)
             Triple(bytes, sha256Hasher.hash(bytes.inputStream()), perceptualHasher.hash(bytes))
         }
 
@@ -113,8 +107,7 @@ class CaptureAndRegisterUseCase @Inject constructor(
             pHashHex = pHash.hex,
             origin = ImageOrigin.CAPTURE,
             walletAddress = walletAddress.lowercase(),
-            createdAt = clock.millis(),
-            hasLocation = location != null
+            createdAt = clock.millis()
         )
         val rereadSha256 = withContext(defaultDispatcher) { sha256Hasher.hash(reread.inputStream()) }
         if (rereadSha256 != sha256) return failed(image, FailureReason.HASH_MISMATCH)

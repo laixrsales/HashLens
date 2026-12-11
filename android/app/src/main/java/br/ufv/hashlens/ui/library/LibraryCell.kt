@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.ZeroCornerSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.HideImage
-import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.BottomSheetDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -62,13 +61,7 @@ internal fun LibraryCell(item: LibraryItem, onAction: (LibraryAction) -> Unit, z
             verticalArrangement = Arrangement.spacedBy(spacing.sm)
         ) {
             Thumbnail(item, date)
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(spacing.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                StatusBadge(item.status)
-                if (item.hasLocation) LocationMark()
-            }
+            StatusBadge(item.status)
             Text(date, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         when {
@@ -188,17 +181,6 @@ private fun ColumnScope.SheetActions(item: LibraryItem, onAction: (LibraryAction
             PrimaryButton(history, onClick = { onAction(LibraryAction.OpenHistory(recordId)) })
         }
     }
-}
-
-/** Ícone pequeno junto do selo: a foto tem localização no arquivo (030 contracts/ui-states.md §5). */
-@Composable
-private fun LocationMark() {
-    Icon(
-        Icons.Outlined.LocationOn,
-        contentDescription = stringResource(R.string.library_with_location),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.size(HashLensTheme.sizes.icon)
-    )
 }
 
 @Composable

@@ -27,10 +27,6 @@ class LibraryScreenshotTest : ScreenshotTest() {
     @Test
     fun withItems() = library("com_itens", LibrarySamples.withItems)
 
-    /** 030/T018: ícone "Com localização" junto do selo. */
-    @Test
-    fun withLocation() = library("com_localizacao", LibrarySamples.withLocation)
-
     @Test
     fun pending() = library("pendentes", LibrarySamples.pending)
 

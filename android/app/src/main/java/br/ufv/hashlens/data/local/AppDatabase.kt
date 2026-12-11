@@ -9,13 +9,12 @@ import androidx.room.RoomDatabase
  * aparelho, o andamento de cada registro e os vínculos de aparelho por carteira.
  *
  * Versões: 1 (002); 2 acrescenta `device_binding.failureReason`, anulável, sem perda de dados
- * (020 data-model §2.1); 3 acrescenta `local_image.hasLocation`, padrão `false` para as linhas
- * existentes (030 data-model §4).
+ * (020 data-model §2.1).
  */
 @Database(
     entities = [LocalImageEntity::class, DeviceBindingEntity::class],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)]
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)]
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun localImageDao(): LocalImageDao

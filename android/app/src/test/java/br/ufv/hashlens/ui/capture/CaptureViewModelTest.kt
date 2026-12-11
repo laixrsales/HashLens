@@ -12,14 +12,9 @@ import br.ufv.hashlens.data.local.ImageOrigin
 import br.ufv.hashlens.data.local.LocalImageDao
 import br.ufv.hashlens.data.local.LocalImageEntity
 import br.ufv.hashlens.data.local.RegistrationStatus
-import br.ufv.hashlens.data.location.DeviceLocationSource
-import br.ufv.hashlens.data.location.LocationFix
-import br.ufv.hashlens.data.location.LocationOptIn
-import br.ufv.hashlens.data.location.LocationPermission
 import br.ufv.hashlens.data.wallet.WalletEvent
 import br.ufv.hashlens.data.wallet.WalletSession
 import br.ufv.hashlens.data.wallet.WalletState
-import br.ufv.hashlens.domain.model.CaptureLocation
 import br.ufv.hashlens.domain.model.ImageRecord
 import br.ufv.hashlens.domain.model.NotEligibleReason
 import br.ufv.hashlens.domain.model.PHash
@@ -31,7 +26,6 @@ import br.ufv.hashlens.domain.usecase.RetryRegistrationUseCase
 import br.ufv.hashlens.testing.MutableClock
 import br.ufv.hashlens.testing.RecordingMetrics
 import br.ufv.hashlens.ui.common.AddressFormat
-import br.ufv.hashlens.ui.common.PermissionStatus
 import br.ufv.hashlens.work.PendingTxReconciler
 import br.ufv.hashlens.work.PendingTxScheduler
 import io.kotest.matchers.nulls.shouldBeNull
@@ -51,9 +45,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.onCompletion
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -68,9 +59,6 @@ import org.junit.jupiter.api.Test
 /**
  * T057 e T058: câmera → Acompanhamento do registro (ux.md §4.4 e §4.5) a partir do progresso e do
  * resultado do caso de uso, do acompanhamento da transação e da carteira durante a operação.
- *
- * 030/T012: localização opcional na câmera (data-model §5 e §6, contracts/ui-states.md §1 e §2),
- * com uma [FakeLocationSource] no lugar do GPS.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CaptureViewModelTest {
@@ -92,22 +80,6 @@ class CaptureViewModelTest {
     private val metrics = RecordingMetrics()
     private val photo = mockk<Bitmap>()
     private val thumbnail = mockk<ImageBitmap>()
-    private val locationOptIn = LocationOptIn()
-    private val locationSource = FakeLocationSource()
-
-    /** GPS de teste: leituras e serviço controlados pelo teste, relógio monotônico manual. */
-    private class FakeLocationSource : DeviceLocationSource {
-        val fixes = MutableStateFlow<LocationFix?>(null)
-        val enabled = MutableStateFlow(true)
-        var now = FIX.elapsedRealtimeNanos
-        var collectors = 0
-
-        override fun updates() = fixes.filterNotNull().onStart { collectors++ }.onCompletion { collectors-- }
-
-        override fun isEnabled() = enabled
-
-        override fun elapsedRealtimeNanos() = now
-    }
 
     @BeforeEach
     fun setMain() = Dispatchers.setMain(dispatcher)
@@ -126,19 +98,8 @@ class CaptureViewModelTest {
         config = config,
         clock = clock,
         metrics = metrics,
-        locationOptIn = locationOptIn,
-        locationSource = locationSource,
         applicationScope = backgroundScope
     )
-
-    /** Câmera visível com a permissão [permission] e a opção de localização ligada. */
-    private fun CaptureViewModel.withLocation(permission: LocationPermission = LocationPermission.Precise) = apply {
-        onCameraVisible(true)
-        onLocationPermissionChanged(permission)
-        onCameraAction(CaptureAction.ToggleLocation)
-    }
-
-    private fun CaptureViewModel.location() = ui.value.camera.location
 
     private fun TestScope.effects(viewModel: CaptureViewModel): List<CaptureEffect> {
         val collected = mutableListOf<CaptureEffect>()
@@ -148,8 +109,8 @@ class CaptureViewModelTest {
 
     /** O caso de uso avisa [progress] e termina com [result]. */
     private fun capture(result: CaptureResult, vararg progress: RegistrationProgress) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
-            val onProgress = arg<(RegistrationProgress) -> Unit>(4)
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } coAnswers {
+            val onProgress = arg<(RegistrationProgress) -> Unit>(3)
             progress.forEach(onProgress)
             result
         }
@@ -185,209 +146,9 @@ class CaptureViewModelTest {
     }
 
     @Test
-    fun `localização começa desligada e a foto sai sem ela`() = runTest(dispatcher) {
-        capture(CaptureResult.Submitted(LOCAL_ID, TX))
-        coEvery { images.getById(LOCAL_ID) } returns image(RegistrationStatus.PENDING)
-        val viewModel = viewModel()
-        viewModel.onCameraVisible(true)
-
-        viewModel.location() shouldBe LocationStatus.Off
-        viewModel.canTakePhoto() shouldBe true
-        viewModel.onPhotoTaken(photo, ROTATION, thumbnail)
-
-        coVerify(exactly = 1) { captureAndRegister(photo, ROTATION, ADDRESS, null, any()) }
-        locationSource.collectors shouldBe 0
-    }
-
-    @Test
-    fun `ligar sem permissão mostra a explicação e Continuar pede a permissão`() = runTest(dispatcher) {
-        val viewModel = viewModel()
-        val effects = effects(viewModel)
-        viewModel.onLocationPermissionChanged(LocationPermission.None)
-
-        viewModel.onCameraAction(CaptureAction.ToggleLocation)
-
-        viewModel.ui.value.camera.locationExplanation shouldBe true
-        locationOptIn.enabled.value shouldBe false
-
-        viewModel.onCameraAction(CaptureAction.ContinueLocationExplanation)
-
-        viewModel.ui.value.camera.locationExplanation shouldBe false
-        effects shouldBe listOf(CaptureEffect.RequestLocationPermission)
-    }
-
-    @Test
-    fun `Agora não fecha a explicação e a opção continua desligada`() = runTest(dispatcher) {
-        val viewModel = viewModel()
-        viewModel.onLocationPermissionChanged(LocationPermission.None)
-        viewModel.onCameraAction(CaptureAction.ToggleLocation)
-
-        viewModel.onCameraAction(CaptureAction.DismissLocationExplanation)
-
-        viewModel.ui.value.camera.locationExplanation shouldBe false
-        viewModel.location() shouldBe LocationStatus.Off
-    }
-
-    @Test
-    fun `permissão concedida liga a opção e procura a localização`() = runTest(dispatcher) {
-        val viewModel = viewModel()
-        viewModel.onCameraVisible(true)
-        viewModel.onLocationPermissionChanged(LocationPermission.None)
-        viewModel.onCameraAction(CaptureAction.ToggleLocation)
-
-        viewModel.onLocationPermissionResult(LocationPermission.Approximate, PermissionStatus.Granted)
-
-        locationOptIn.enabled.value shouldBe true
-        viewModel.location() shouldBe LocationStatus.Searching
-        locationSource.collectors shouldBe 1
-
-        locationSource.fixes.value = FIX
-
-        viewModel.location() shouldBe LocationStatus.Ready(FIX.accuracyMeters!!, approximate = true)
-    }
-
-    @Test
-    fun `permissão negada volta a Off e avisa, com pedir de novo ou abrir as configurações`() = runTest(dispatcher) {
-        val viewModel = viewModel()
-        val effects = effects(viewModel)
-        viewModel.onLocationPermissionChanged(LocationPermission.None)
-        viewModel.onCameraAction(CaptureAction.ToggleLocation)
-
-        viewModel.onLocationPermissionResult(LocationPermission.None, PermissionStatus.Denied)
-
-        viewModel.location() shouldBe LocationStatus.Off
-        viewModel.ui.value.camera.locationNotice shouldBe PermissionStatus.Denied
-        viewModel.onCameraAction(CaptureAction.LocationPermissionAction)
-
-        viewModel.onLocationPermissionResult(LocationPermission.None, PermissionStatus.PermanentlyDenied)
-        viewModel.ui.value.camera.locationNotice shouldBe PermissionStatus.PermanentlyDenied
-        viewModel.onCameraAction(CaptureAction.LocationPermissionAction)
-
-        effects shouldBe listOf(CaptureEffect.RequestLocationPermission, CaptureEffect.OpenAppSettings)
-        locationOptIn.enabled.value shouldBe false
-    }
-
-    @Test
-    fun `com permissão concedida ligar é imediato, sem explicação`() = runTest(dispatcher) {
-        val viewModel = viewModel().withLocation()
-
-        viewModel.ui.value.camera.locationExplanation shouldBe false
-        viewModel.location() shouldBe LocationStatus.Searching
-    }
-
-    @Test
-    fun `sem localização válida o disparador não fotografa`() = runTest(dispatcher) {
-        val viewModel = viewModel().withLocation()
-
-        viewModel.canTakePhoto() shouldBe false
-
-        locationSource.enabled.value = false
-        viewModel.location() shouldBe LocationStatus.ServiceDisabled
-        viewModel.canTakePhoto() shouldBe false
-
-        locationSource.enabled.value = true
-        locationSource.fixes.value = FIX.copy(isMock = true)
-        viewModel.location() shouldBe LocationStatus.Untrusted
-        viewModel.canTakePhoto() shouldBe false
-    }
-
-    @Test
-    fun `Capturar sem localização desliga a opção sem tirar a foto`() = runTest(dispatcher) {
-        val viewModel = viewModel().withLocation()
-
-        viewModel.onCameraAction(CaptureAction.CaptureWithoutLocation)
-
-        locationOptIn.enabled.value shouldBe false
-        viewModel.location() shouldBe LocationStatus.Off
-        locationSource.collectors shouldBe 0
-        coVerify(exactly = 0) { captureAndRegister(any(), any(), any(), any(), any()) }
-    }
-
-    @Test
-    fun `toque com Ready revalida e passa a localização ao caso de uso`() = runTest(dispatcher) {
-        capture(CaptureResult.Submitted(LOCAL_ID, TX))
-        coEvery { images.getById(LOCAL_ID) } returns image(RegistrationStatus.PENDING)
-        val viewModel = viewModel().withLocation()
-        locationSource.fixes.value = FIX
-        viewModel.location() shouldBe LocationStatus.Ready(FIX.accuracyMeters!!, approximate = false)
-
-        viewModel.canTakePhoto() shouldBe true
-        viewModel.onPhotoTaken(photo, ROTATION, thumbnail)
-
-        coVerify(exactly = 1) { captureAndRegister(photo, ROTATION, ADDRESS, LOCATION, any()) }
-    }
-
-    @Test
-    fun `localização que envelheceu desde o último estado não tira a foto e volta a procurar`() = runTest(dispatcher) {
-        val viewModel = viewModel().withLocation()
-        locationSource.fixes.value = FIX
-        viewModel.location().shouldBeInstanceOf<LocationStatus.Ready>()
-
-        // 30 s e 1 ns depois da leitura, antes da próxima atualização da tela
-        locationSource.now = FIX.elapsedRealtimeNanos + 30_000_000_001
-
-        viewModel.canTakePhoto() shouldBe false
-        viewModel.location() shouldBe LocationStatus.Searching
-    }
-
-    @Test
-    fun `a opção vale para a próxima abertura da câmera, no mesmo processo`() = runTest(dispatcher) {
-        viewModel().withLocation()
-
-        val next = viewModel()
-        next.onLocationPermissionChanged(LocationPermission.Precise)
-
-        next.location() shouldBe LocationStatus.Searching
-    }
-
-    @Test
-    fun `só procura a localização com a câmera visível`() = runTest(dispatcher) {
-        val viewModel = viewModel().withLocation()
-        locationSource.collectors shouldBe 1
-
-        viewModel.onCameraVisible(false)
-
-        locationSource.collectors shouldBe 0
-    }
-
-    @Test
-    fun `permissão retirada nas configurações desliga a opção`() = runTest(dispatcher) {
-        val viewModel = viewModel().withLocation()
-
-        viewModel.onLocationPermissionChanged(LocationPermission.None)
-
-        locationOptIn.enabled.value shouldBe false
-        viewModel.location() shouldBe LocationStatus.Off
-    }
-
-    @Test
-    fun `mede do toque até a foto na galeria, com ou sem localização (SC-004)`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
-            clock.advance(Duration.ofSeconds(2))
-            arg<(RegistrationProgress) -> Unit>(4)(RegistrationProgress.Saved(LOCAL_ID))
-            CaptureResult.Failed(LOCAL_ID, FailureReason.REJECTED)
-        }
-        val viewModel = viewModel()
-        viewModel.onCameraVisible(true)
-
-        viewModel.canTakePhoto() shouldBe true
-        viewModel.onPhotoTaken(photo, ROTATION, thumbnail)
-        viewModel.onProgressAction(RegistrationProgressAction.RetakePhoto)
-        viewModel.withLocation()
-        locationSource.fixes.value = FIX
-        viewModel.canTakePhoto() shouldBe true
-        viewModel.onPhotoTaken(photo, ROTATION, thumbnail)
-
-        metrics.records.filter { it.metric == Metric.CAPTURE_TO_SAVED } shouldBe listOf(
-            RecordingMetrics.Record(Metric.CAPTURE_TO_SAVED, Duration.ofSeconds(2), "sem_localizacao"),
-            RecordingMetrics.Record(Metric.CAPTURE_TO_SAVED, Duration.ofSeconds(2), "com_localizacao")
-        )
-    }
-
-    @Test
     fun `com a carteira aberta mostra a aprovação com o custo estimado`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
-            val onProgress = arg<(RegistrationProgress) -> Unit>(4)
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } coAnswers {
+            val onProgress = arg<(RegistrationProgress) -> Unit>(3)
             onProgress(RegistrationProgress.Saved(LOCAL_ID))
             onProgress(RegistrationProgress.AwaitingWallet(COST))
             kotlinx.coroutines.awaitCancellation()
@@ -414,8 +175,8 @@ class CaptureViewModelTest {
 
     @Test
     fun `vínculo do aparelho aparece antes da aprovação`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
-            val onProgress = arg<(RegistrationProgress) -> Unit>(4)
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } coAnswers {
+            val onProgress = arg<(RegistrationProgress) -> Unit>(3)
             onProgress(RegistrationProgress.Saved(LOCAL_ID))
             onProgress(RegistrationProgress.BindingDevice(newKey = true, cost = COST))
             kotlinx.coroutines.awaitCancellation()
@@ -429,8 +190,8 @@ class CaptureViewModelTest {
 
     @Test
     fun `verificação da integridade aparece antes do vínculo`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
-            val onProgress = arg<(RegistrationProgress) -> Unit>(4)
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } coAnswers {
+            val onProgress = arg<(RegistrationProgress) -> Unit>(3)
             onProgress(RegistrationProgress.Saved(LOCAL_ID))
             onProgress(RegistrationProgress.VerifyingDevice)
             kotlinx.coroutines.awaitCancellation()
@@ -489,7 +250,7 @@ class CaptureViewModelTest {
 
     @Test
     fun `mede da foto tirada até a transação aprovada e enviada (SC-008)`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } coAnswers {
             // Gravar, conferir e esperar a aprovação na carteira
             clock.advance(Duration.ofSeconds(18))
             CaptureResult.Submitted(LOCAL_ID, TX)
@@ -545,7 +306,7 @@ class CaptureViewModelTest {
         viewModel.onProgressAction(RegistrationProgressAction.Retry)
 
         viewModel.stage() shouldBe RegistrationStage.Pending
-        coVerify(exactly = 1) { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) }
+        coVerify(exactly = 1) { captureAndRegister(photo, ROTATION, ADDRESS, any()) }
         coVerify { retryRegistration(LOCAL_ID, ADDRESS, any()) }
     }
 
@@ -598,8 +359,8 @@ class CaptureViewModelTest {
 
     @Test
     fun `troca de conta ou de rede com a carteira aberta avisa`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } coAnswers {
-            arg<(RegistrationProgress) -> Unit>(4)(RegistrationProgress.AwaitingWallet(COST))
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } coAnswers {
+            arg<(RegistrationProgress) -> Unit>(3)(RegistrationProgress.AwaitingWallet(COST))
             kotlinx.coroutines.awaitCancellation()
         }
         val viewModel = viewModel()
@@ -619,7 +380,7 @@ class CaptureViewModelTest {
 
     @Test
     fun `falha ao salvar na galeria pede para fotografar de novo`() = runTest(dispatcher) {
-        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any(), any()) } throws IOException("sem espaço")
+        coEvery { captureAndRegister(photo, ROTATION, ADDRESS, any()) } throws IOException("sem espaço")
         val viewModel = viewModel()
 
         viewModel.onPhotoTaken(photo, ROTATION, thumbnail)
@@ -683,15 +444,5 @@ class CaptureViewModelTest {
         // 200 mil de gás × 1 gwei = 0,0002 SepoliaETH
         val COST = TxCost(BigInteger.valueOf(200_000), BigInteger.valueOf(1_000_000_000), BigInteger.TEN.pow(18))
         val LOW = COST.copy(balance = BigInteger.TEN.pow(13))
-
-        val FIX = LocationFix(
-            latitude = -20.757125,
-            longitude = -42.874461,
-            accuracyMeters = 7.6f,
-            elapsedRealtimeNanos = 1_000_000_000_000,
-            fixedAt = Instant.parse("2026-10-10T17:59:58Z"),
-            isMock = false
-        )
-        val LOCATION = CaptureLocation(FIX.latitude, FIX.longitude, FIX.accuracyMeters!!, FIX.fixedAt)
     }
 }
