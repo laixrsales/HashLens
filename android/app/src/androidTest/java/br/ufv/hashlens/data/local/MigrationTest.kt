@@ -17,8 +17,12 @@ import org.junit.runner.RunWith
  * 020/T026: a migração 1 → 2 do banco acrescenta `device_binding.failureReason` (anulável) sem
  * perder vínculos.
  *
- * O banco v1 é criado com o SQL do schema exportado (`app/schemas/.../1.json`, assets do teste) e
- * aberto pelo Room v2, que roda a migração e valida o resultado contra as entidades atuais. Não usa
+ * 030/T008: a migração 2 → 3 acrescenta `local_image.hasLocation`, com as linhas existentes como
+ * `false` e sem perder dados.
+ *
+ * O banco antigo é criado com o SQL do schema exportado (`app/schemas/.../N.json`, assets do teste)
+ * e aberto pelo Room na versão atual, que roda as migrações e valida o resultado contra as
+ * entidades atuais. Não usa
  * o `MigrationTestHelper` do `room-testing` 2.8.5: ele exige `kotlinx-serialization` 1.8, e o app
  * fixa a 1.7.3 (`AbstractMethodError` ao ler o schema).
  */
@@ -35,14 +39,14 @@ class MigrationTest {
 
     @Test
     fun migra1Para2SemPerderDados() {
-        createVersion1 { db ->
+        createVersion(1) { db ->
             db.execSQL(
                 "INSERT INTO device_binding (walletAddress, publicKeyHex, deviceId, txHash, status) " +
                     "VALUES ('$WALLET', '$KEY', 7, '$TX', 'CONFIRMED')"
             )
         }
 
-        withVersion2 { database ->
+        withCurrentVersion { database ->
             database.openHelper.readableDatabase.query(
                 "SELECT walletAddress, publicKeyHex, deviceId, txHash, status, failureReason FROM device_binding"
             ).use { c ->
@@ -55,15 +59,15 @@ class MigrationTest {
                 c.getString(4) shouldBe "CONFIRMED"
                 c.isNull(5) shouldBe true
             }
-            database.openHelper.readableDatabase.version shouldBe 2
+            database.openHelper.readableDatabase.version shouldBe CURRENT_VERSION
         }
     }
 
     @Test
     fun bancoMigradoGravaELeOMotivoDaFalha() {
-        createVersion1 {}
+        createVersion(1) {}
 
-        withVersion2 { database ->
+        withCurrentVersion { database ->
             val dao = database.deviceBindingDao()
             val failed = DeviceBindingEntity(
                 walletAddress = WALLET,
@@ -78,10 +82,66 @@ class MigrationTest {
         }
     }
 
-    /** Banco na versão 1, com as tabelas e os índices do schema exportado da 002. */
-    private fun createVersion1(fill: (SQLiteDatabase) -> Unit) {
+    @Test
+    fun migra2Para3SemPerderDados() {
+        createVersion(2) { db ->
+            db.execSQL(
+                "INSERT INTO local_image (localId, contentUri, sha256Hex, pHashHex, origin, walletAddress, " +
+                    "deviceId, signatureHex, status, txHash, recordId, createdAt, fileAvailable) VALUES " +
+                    "(5, '$URI', '$SHA', '$PHASH', 'CAPTURE', '$WALLET', 7, '$SIGNATURE', 'CONFIRMED', '$TX', 12, " +
+                    "1765371907000, 1)"
+            )
+        }
+
+        withCurrentVersion { database ->
+            database.openHelper.readableDatabase.version shouldBe CURRENT_VERSION
+            runBlocking {
+                database.localImageDao().getById(5) shouldBe LocalImageEntity(
+                    localId = 5,
+                    contentUri = URI,
+                    sha256Hex = SHA,
+                    pHashHex = PHASH,
+                    origin = ImageOrigin.CAPTURE,
+                    walletAddress = WALLET,
+                    deviceId = 7,
+                    signatureHex = SIGNATURE,
+                    status = RegistrationStatus.CONFIRMED,
+                    txHash = TX,
+                    recordId = 12,
+                    createdAt = 1765371907000,
+                    fileAvailable = true,
+                    hasLocation = false
+                )
+            }
+        }
+    }
+
+    @Test
+    fun bancoMigradoGravaELeAFlagDeLocalizacao() {
+        createVersion(2) {}
+
+        withCurrentVersion { database ->
+            val dao = database.localImageDao()
+            runBlocking {
+                val withLocation = LocalImageEntity(
+                    contentUri = URI,
+                    sha256Hex = SHA,
+                    pHashHex = PHASH,
+                    origin = ImageOrigin.CAPTURE,
+                    walletAddress = WALLET,
+                    createdAt = 1765371907000,
+                    hasLocation = true
+                )
+                val id = dao.insert(withLocation)
+                dao.getById(id) shouldBe withLocation.copy(localId = id)
+            }
+        }
+    }
+
+    /** Banco na [version] antiga, com as tabelas e os índices do schema exportado. */
+    private fun createVersion(version: Int, fill: (SQLiteDatabase) -> Unit) {
         val schema = instrumentation.context.assets
-            .open("br.ufv.hashlens.data.local.AppDatabase/1.json")
+            .open("br.ufv.hashlens.data.local.AppDatabase/$version.json")
             .bufferedReader()
             .use { JSONObject(it.readText()) }
             .getJSONObject("database")
@@ -105,13 +165,13 @@ class MigrationTest {
                 )}')"
             )
             fill(db)
-            db.version = 1
+            db.version = version
         } finally {
             db.close()
         }
     }
 
-    private fun withVersion2(block: (AppDatabase) -> Unit) {
+    private fun withCurrentVersion(block: (AppDatabase) -> Unit) {
         val database = Room.databaseBuilder(context, AppDatabase::class.java, DB).build()
         try {
             block(database)
@@ -122,6 +182,11 @@ class MigrationTest {
 
     private companion object {
         const val DB = "migration-test.db"
+        const val CURRENT_VERSION = 3
+        const val URI = "content://media/external/images/media/42"
+        val SHA = "ab".repeat(32)
+        const val PHASH = "0123456789abcdef"
+        val SIGNATURE = "cd".repeat(64)
         const val WALLET = "0x1234567890abcdef1234567890abcdef12345678"
         val KEY = "04" + "ab".repeat(64)
         const val TX = "0xcd"

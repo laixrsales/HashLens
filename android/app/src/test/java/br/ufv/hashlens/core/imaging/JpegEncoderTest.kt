@@ -8,14 +8,19 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import androidx.exifinterface.media.ExifInterface
+import br.ufv.hashlens.core.hashing.Sha256Hasher
+import br.ufv.hashlens.domain.model.CaptureLocation
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.ints.shouldBeLessThanOrEqual
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.time.Instant
 import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import kotlin.math.abs
@@ -26,7 +31,12 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** T031: [JpegEncoder] (rotação física, q=95, EXIF mínimo, sem GPS) e [ImageDecoder] (aplica a orientação EXIF). */
+/**
+ * T031: [JpegEncoder] (rotação física, q=95, EXIF mínimo, sem GPS) e [ImageDecoder] (aplica a orientação EXIF).
+ *
+ * 030/T006: com `location`, o encoder grava as tags de localização (030 contracts/exif-location.md
+ * §2); sem ela, o arquivo continua sem nenhuma tag do IFD GPS (regressão do SC-001).
+ */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 // Application simples: o HashLensApp carrega o OpenCV nativo, que não existe na JVM
@@ -68,7 +78,61 @@ class JpegEncoderTest {
         exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) shouldBe "-03:00"
         exif.getAttribute(ExifInterface.TAG_SOFTWARE) shouldBe JpegEncoder.SOFTWARE
         exif.latLong.shouldBeNull()
-        GPS_TAGS.filter { exif.getAttribute(it) != null }.shouldBeEmpty()
+        ALL_GPS_TAGS.filter { exif.getAttribute(it) != null }.shouldBeEmpty()
+    }
+
+    @Test
+    fun `sem localização explícita também não grava GPS`() {
+        val exif = ExifInterface(
+            ByteArrayInputStream(encoder.encode(quadrants(), rotationDegrees = 0, capturedAt, location = null))
+        )
+
+        ALL_GPS_TAGS.filter { exif.getAttribute(it) != null }.shouldBeEmpty()
+    }
+
+    @Test
+    fun `com localização grava as tags do contrato junto do EXIF mínimo`() {
+        val exif =
+            ExifInterface(ByteArrayInputStream(encoder.encode(quadrants(), rotationDegrees = 90, capturedAt, VICOSA)))
+
+        exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, -1) shouldBe ExifInterface.ORIENTATION_NORMAL
+        exif.getAttribute(ExifInterface.TAG_DATETIME_ORIGINAL) shouldBe "2026:10:04 14:32:05"
+        exif.getAttribute(ExifInterface.TAG_OFFSET_TIME_ORIGINAL) shouldBe "-03:00"
+        exif.getAttribute(ExifInterface.TAG_SOFTWARE) shouldBe JpegEncoder.SOFTWARE
+        ALL_GPS_TAGS.filter { exif.getAttribute(it) != null } shouldContainExactlyInAnyOrder listOf(
+            ExifInterface.TAG_GPS_VERSION_ID,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_H_POSITIONING_ERROR,
+            ExifInterface.TAG_GPS_DATESTAMP,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_MAP_DATUM
+        )
+        exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE_REF) shouldBe "S"
+        exif.getAttribute(ExifInterface.TAG_GPS_LATITUDE) shouldBe "20/1,45/1,25650/1000"
+        exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE_REF) shouldBe "W"
+        exif.getAttribute(ExifInterface.TAG_GPS_LONGITUDE) shouldBe "42/1,52/1,28060/1000"
+        exif.getAttribute(ExifInterface.TAG_GPS_H_POSITIONING_ERROR) shouldBe "44/10"
+        exif.getAttribute(ExifInterface.TAG_GPS_DATESTAMP) shouldBe "2026:12:10"
+        exif.getAttribute(ExifInterface.TAG_GPS_TIMESTAMP) shouldBe "13:05:07"
+    }
+
+    /**
+     * O pHash é calculado sobre os pixels decodificados; o `PerceptualHasher` usa OpenCV nativo, que
+     * não roda na JVM. Os dois arquivos só diferem no segmento EXIF (APP1): com os dados comprimidos
+     * idênticos, qualquer decodificador produz os mesmos pixels e, portanto, o mesmo pHash.
+     */
+    @Test
+    fun `localização muda o SHA-256 e não muda a imagem nem o pHash`() {
+        val source = quadrants()
+        val without = encoder.encode(source, rotationDegrees = 0, capturedAt)
+        val with = encoder.encode(source, rotationDegrees = 0, capturedAt, VICOSA)
+
+        withoutApp1(with) shouldBe withoutApp1(without)
+        decode(with).sameAs(decode(without)) shouldBe true
+        sha256(with) shouldNotBe sha256(without)
     }
 
     @Test
@@ -153,6 +217,28 @@ class JpegEncoderTest {
         return file.readBytes().also { file.delete() }
     }
 
+    private fun sha256(bytes: ByteArray) = Sha256Hasher().hash(ByteArrayInputStream(bytes))
+
+    /** Segmentos do JPEG até o início dos dados (SOS), sem os APP1 (EXIF), seguidos do resto do arquivo. */
+    private fun withoutApp1(jpeg: ByteArray): List<Byte> {
+        val kept = mutableListOf<Byte>()
+        kept += jpeg.slice(0..1) // SOI
+        var offset = 2
+        while (offset < jpeg.size) {
+            check(jpeg[offset] == 0xFF.toByte()) { "marcador esperado em $offset" }
+            val marker = jpeg[offset + 1].toInt() and 0xFF
+            if (marker == SOS) {
+                kept += jpeg.slice(offset until jpeg.size)
+                break
+            }
+            val length = (jpeg[offset + 2].toInt() and 0xFF shl 8) or (jpeg[offset + 3].toInt() and 0xFF)
+            val end = offset + 2 + length
+            if (marker != APP1) kept += jpeg.slice(offset until end)
+            offset = end
+        }
+        return kept
+    }
+
     /** Confere a cor no centro de cada quadrante, com tolerância para a compressão JPEG. */
     private fun Bitmap.shouldHaveQuadrants(topLeft: Int, topRight: Int, bottomLeft: Int, bottomRight: Int) {
         val x = listOf(width / 4, width * 3 / 4)
@@ -182,12 +268,13 @@ class JpegEncoderTest {
         val GREEN = Color.rgb(30, 200, 30)
         val BLUE = Color.rgb(30, 30, 220)
         val YELLOW = Color.rgb(230, 220, 30)
-        val GPS_TAGS = listOf(
-            ExifInterface.TAG_GPS_LATITUDE,
-            ExifInterface.TAG_GPS_LONGITUDE,
-            ExifInterface.TAG_GPS_ALTITUDE,
-            ExifInterface.TAG_GPS_TIMESTAMP,
-            ExifInterface.TAG_GPS_DATESTAMP
-        )
+        const val APP1 = 0xE1
+        const val SOS = 0xDA
+        val VICOSA = CaptureLocation(-20.757125, -42.874461, 4.32f, Instant.parse("2026-12-10T13:05:07.900Z"))
+
+        /** Todas as tags do IFD GPS que o `ExifInterface` conhece. */
+        val ALL_GPS_TAGS: List<String> = ExifInterface::class.java.fields
+            .filter { it.name.startsWith("TAG_GPS_") && it.type == String::class.java }
+            .map { it.get(null) as String }
     }
 }
