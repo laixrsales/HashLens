@@ -90,7 +90,8 @@ class RetryRegistrationUseCaseTest {
     private suspend fun failed(
         reason: FailureReason = FailureReason.TIMEOUT,
         origin: ImageOrigin = ImageOrigin.CAPTURE,
-        status: RegistrationStatus = RegistrationStatus.FAILED
+        status: RegistrationStatus = RegistrationStatus.FAILED,
+        hasLocation: Boolean = false
     ): Long = images.insert(
         LocalImageEntity(
             contentUri = CONTENT_URI,
@@ -107,7 +108,8 @@ class RetryRegistrationUseCaseTest {
             txHash = if (reason == FailureReason.TIMEOUT) OLD_TX else null,
             submittedAt = if (reason == FailureReason.TIMEOUT) NOW.toEpochMilli() else null,
             failureReason = if (status == RegistrationStatus.FAILED) reason else null,
-            createdAt = NOW.toEpochMilli()
+            createdAt = NOW.toEpochMilli(),
+            hasLocation = hasLocation
         )
     )
 
@@ -180,6 +182,21 @@ class RetryRegistrationUseCaseTest {
         coVerify(exactly = 0) { keyManager.sign(any(), any()) }
         coVerify(exactly = 1) {
             wallet.sendTransaction(CONTRACT, RegistryTxBuilder.registerCapture(SHA, PHASH, DEVICE_ID, SIGNATURE))
+        }
+    }
+
+    /** 030/T011: o reenvio usa o arquivo já gravado; não lê localização nova nem muda a flag. */
+    @Test
+    fun `reenvio de captura com localização mantém a flag e o mesmo arquivo`() = runTest {
+        val localId = failed(FailureReason.REJECTED, hasLocation = true)
+
+        val result = useCase(localId, WALLET)
+
+        result shouldBe CaptureResult.Submitted(localId, TX)
+        image(localId).run {
+            hasLocation shouldBe true
+            sha256Hex shouldBe SHA.hex
+            contentUri shouldBe CONTENT_URI
         }
     }
 

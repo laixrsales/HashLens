@@ -57,6 +57,7 @@ data class LibraryGroup(val key: String, val originalTakenAt: Instant?, val item
  * @property recordId registro na rede, quando confirmada.
  * @property thumbnail `null` enquanto carrega ou quando o arquivo não está mais na galeria.
  * @property retrying o "Tentar de novo" está em andamento (a carteira pode estar aberta).
+ * @property hasLocation a foto foi gravada com a localização (030 FR-015).
  */
 data class LibraryItem(
     val localId: Long,
@@ -65,7 +66,8 @@ data class LibraryItem(
     val fileAvailable: Boolean,
     val recordId: Long? = null,
     val thumbnail: ImageBitmap? = null,
-    val retrying: Boolean = false
+    val retrying: Boolean = false,
+    val hasLocation: Boolean = false
 ) {
     val canRetry: Boolean get() = status == ImageStatus.Failed && !retrying
 
