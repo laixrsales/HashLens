@@ -34,7 +34,7 @@ Diálogo ao ligar a opção sem permissão concedida:
 
 - **Título**: "Incluir a localização na foto?"
 - **Texto**: "A localização de onde você está fica gravada dentro do arquivo da foto. Qualquer
-  pessoa que receber o arquivo poderá ver esse lugar. A localização não é publicada na blockchain;
+  pessoa que receber o arquivo poderá ver esse lugar. A localização não é publicada na rede;
   o registro só garante que ela não foi alterada depois."
 - **Ações**: "Continuar" (pede a permissão do sistema) · "Agora não" (opção continua desligada).
 
@@ -85,7 +85,7 @@ Um parágrafo novo:
 ## 7. Glossário (ux.md §6)
 
 - **Localização**: coordenadas do aparelho gravadas no arquivo da foto quando a opção está ligada;
-  não são publicadas na blockchain.
+  não são publicadas na rede.
 
 ## 8. Previews obrigatórios (Roborazzi)
 

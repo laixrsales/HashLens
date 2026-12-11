@@ -316,6 +316,23 @@
     <string name="camera_processing">Preparando a foto…</string>
     <string name="camera_viewfinder_description">Visor da câmera</string>
 
+    <!-- Localização opcional na câmera (030 contracts/ui-states.md §1 e §2) -->
+    <string name="location_toggle_off">Incluir localização na foto: desligado</string>
+    <string name="location_toggle_on">Incluir localização na foto: ligado</string>
+    <string name="location_searching">Procurando sua localização…</string>
+    <string name="location_ready">Localização pronta (%1$s)</string>
+    <string name="location_ready_approximate">Localização aproximada (%1$s)</string>
+    <string name="location_service_disabled">A localização do aparelho está desligada.</string>
+    <string name="location_untrusted">A localização deste aparelho não é confiável (localização simulada).</string>
+    <string name="action_capture_without_location">Capturar sem localização</string>
+    <string name="shutter_waiting_location">Aguardando localização</string>
+    <string name="location_explanation_title">Incluir a localização na foto?</string>
+    <string name="location_explanation_message">A localização de onde você está fica gravada dentro do arquivo da foto. Qualquer pessoa que receber o arquivo poderá ver esse lugar. A localização não é publicada na rede; o registro só garante que ela não foi alterada depois.</string>
+    <string name="action_not_now">Agora não</string>
+    <string name="location_permission_denied">Para incluir a localização, permita o acesso à localização.</string>
+    <string name="location_permission_allow">Permitir</string>
+    <string name="library_with_location">Com localização</string>
+
     <!-- Acompanhamento do registro (ux.md §4.5) -->
     <string name="registration_title">Registro da foto</string>
     <string name="registration_photo_description">Foto capturada</string>

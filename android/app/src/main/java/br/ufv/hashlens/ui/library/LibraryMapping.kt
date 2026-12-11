@@ -57,7 +57,8 @@ private fun LocalImageEntity.toItem(retrying: Boolean, thumbnail: ImageBitmap?) 
     fileAvailable = fileAvailable,
     recordId = recordId.takeIf { status == RegistrationStatus.CONFIRMED },
     thumbnail = thumbnail.takeIf { fileAvailable },
-    retrying = retrying
+    retrying = retrying,
+    hasLocation = hasLocation
 )
 
 /**

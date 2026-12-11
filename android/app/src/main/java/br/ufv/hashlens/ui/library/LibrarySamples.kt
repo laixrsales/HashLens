@@ -58,6 +58,15 @@ object LibrarySamples {
         failedCount = 2
     )
 
+    /** A original e a captura que falhou foram gravadas com a localização (030). */
+    val withLocation = withItems.copy(
+        groups = listOf(
+            ownGroup.copy(items = listOf(original.copy(hasLocation = true), edited, editFailed)),
+            importedGroup,
+            captureGroup.copy(items = listOf(captureFailed.copy(hasLocation = true)))
+        )
+    )
+
     val pending = withItems.copy(filter = LibraryFilter.Pending, groups = listOf(importedGroup))
 
     /** Com falha, uma delas já com o "Tentar de novo" em andamento. */

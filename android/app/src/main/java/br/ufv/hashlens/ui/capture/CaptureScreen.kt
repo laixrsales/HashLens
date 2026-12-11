@@ -23,17 +23,22 @@ import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
 import androidx.compose.material.icons.outlined.NoPhotography
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material3.BasicAlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.tooling.preview.PreviewFontScale
 import androidx.compose.ui.tooling.preview.PreviewLightDark
@@ -46,13 +51,26 @@ import br.ufv.hashlens.ui.components.cornerMarks
 import br.ufv.hashlens.ui.preview.SampleData
 import br.ufv.hashlens.ui.theme.HashLensTheme
 
-/** Estado da Câmera (ux.md §4.4). */
+/**
+ * Estado da Câmera (ux.md §4.4).
+ *
+ * @property location estado da localização opcional (030); o disparador só fica habilitado em
+ *   [LocationStatus.Off] e [LocationStatus.Ready].
+ * @property locationExplanation explicação antes de pedir a permissão de localização (030 FR-004).
+ * @property locationNotice permissão de localização negada no último pedido (`Denied` ou
+ *   `PermanentlyDenied`): aviso com a ação de pedir de novo ou abrir as configurações.
+ */
 data class CaptureUiState(
     val camera: CameraState = CameraState.Ready,
     val flash: FlashMode = FlashMode.Off,
     /** Falso em aparelhos com uma câmera só. */
-    val canSwitchCamera: Boolean = true
-)
+    val canSwitchCamera: Boolean = true,
+    val location: LocationStatus = LocationStatus.Off,
+    val locationExplanation: Boolean = false,
+    val locationNotice: PermissionStatus? = null
+) {
+    val shutterEnabled: Boolean get() = camera != CameraState.Processing && location.allowsShutter
+}
 
 sealed interface CameraState {
     data object Ready : CameraState
@@ -86,11 +104,29 @@ sealed interface CaptureAction {
     data object PermissionAction : CaptureAction
 
     data object Retry : CaptureAction
+
+    /** Liga ou desliga "Incluir localização na foto" (030). */
+    data object ToggleLocation : CaptureAction
+
+    /** Desliga a opção quando a localização não fica pronta (FR-012); não tira a foto. */
+    data object CaptureWithoutLocation : CaptureAction
+
+    /** "Continuar" da explicação: pede a permissão de localização. */
+    data object ContinueLocationExplanation : CaptureAction
+
+    /** "Agora não" da explicação: a opção continua desligada. */
+    data object DismissLocationExplanation : CaptureAction
+
+    /** Ação do aviso de localização negada: pedir de novo ou abrir as configurações. */
+    data object LocationPermissionAction : CaptureAction
 }
 
 /**
  * Câmera (ux.md §4.4): visor em tela cheia, sempre escuro, com os controles na zona do polegar.
  * Sem permissão ou com erro, a tela volta ao tema do app, porque não há visor.
+ *
+ * Com a localização ligada (030 contracts/ui-states.md §1), uma faixa acima do disparador mostra o
+ * estado dela, e o disparador só libera com a localização pronta.
  *
  * @param viewfinder visor da câmera (CameraX, ligado em T057), desenhado atrás dos controles.
  */
@@ -102,7 +138,10 @@ fun CaptureScreen(
     viewfinder: @Composable (Modifier) -> Unit = {}
 ) {
     when (val camera = state.camera) {
-        CameraState.Ready, CameraState.Processing -> Viewfinder(state, onAction, modifier, viewfinder)
+        CameraState.Ready, CameraState.Processing -> {
+            Viewfinder(state, onAction, modifier, viewfinder)
+            if (state.locationExplanation) LocationExplanationDialog(onAction)
+        }
         is CameraState.PermissionNeeded -> ThemedMessage(onAction, modifier) {
             // Não é erro: a pessoa ainda pode permitir. Ícone neutro e ação primária
             val explanation = camera.status.cameraExplanation
@@ -161,7 +200,7 @@ private fun Viewfinder(
                 .padding(spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            TopControls(state.flash, processing, onAction)
+            TopControls(state, processing, onAction)
             // Cantoneiras brancas: "esta é a imagem que será registrada" (direção visual §5)
             Box(
                 Modifier
@@ -177,14 +216,15 @@ private fun Viewfinder(
             ) {
                 if (processing) ProcessingLabel()
             }
-            BottomControls(state.canSwitchCamera, processing, onAction)
+            LocationStrips(state, onAction)
+            BottomControls(state, processing, onAction)
         }
     }
 }
 
-/** Fechar, a indicação de registro e o flash, no topo. */
+/** Fechar, a indicação de registro, a localização e o flash, no topo. */
 @Composable
-private fun TopControls(flash: FlashMode, processing: Boolean, onAction: (CaptureAction) -> Unit) {
+private fun TopControls(state: CaptureUiState, processing: Boolean, onAction: (CaptureAction) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         CameraIconButton(Icons.Outlined.Close, stringResource(R.string.action_close)) {
             onAction(CaptureAction.Close)
@@ -195,16 +235,40 @@ private fun TopControls(flash: FlashMode, processing: Boolean, onAction: (Captur
                 .weight(1f)
                 .padding(horizontal = HashLensTheme.spacing.sm),
             contentAlignment = Alignment.Center
-        ) { RegisterHint() }
-        CameraIconButton(flash.icon, stringResource(flash.description), enabled = !processing) {
+        ) {
+            // Com o disparador bloqueado pela localização, a faixa de baixo explica o que falta
+            if (state.location.allowsShutter) RegisterHint()
+        }
+        LocationToggle(on = state.location != LocationStatus.Off, enabled = !processing) {
+            onAction(CaptureAction.ToggleLocation)
+        }
+        Spacer(Modifier.size(HashLensTheme.spacing.sm))
+        CameraIconButton(state.flash.icon, stringResource(state.flash.description), enabled = !processing) {
             onAction(CaptureAction.ToggleFlash)
+        }
+    }
+}
+
+/** Estado da localização ou o aviso de permissão negada, logo acima do disparador. */
+@Composable
+private fun LocationStrips(state: CaptureUiState, onAction: (CaptureAction) -> Unit) {
+    val notice = state.locationNotice?.locationExplanation
+    Column(Modifier.padding(bottom = HashLensTheme.spacing.md)) {
+        if (notice != null && state.location == LocationStatus.Off) {
+            CameraNoticeStrip(
+                text = stringResource(notice.message),
+                action = stringResource(notice.action),
+                onAction = { onAction(CaptureAction.LocationPermissionAction) }
+            )
+        } else {
+            LocationStatusStrip(state.location) { onAction(CaptureAction.CaptureWithoutLocation) }
         }
     }
 }
 
 /** Disparador no centro e trocar câmera à direita, na zona do polegar. */
 @Composable
-private fun BottomControls(canSwitchCamera: Boolean, processing: Boolean, onAction: (CaptureAction) -> Unit) {
+private fun BottomControls(state: CaptureUiState, processing: Boolean, onAction: (CaptureAction) -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -212,8 +276,14 @@ private fun BottomControls(canSwitchCamera: Boolean, processing: Boolean, onActi
     ) {
         // Equilibra o botão de trocar câmera, para o disparador ficar no centro
         Spacer(Modifier.size(HashLensTheme.sizes.minTouchTarget))
-        Shutter(enabled = !processing, onClick = { onAction(CaptureAction.TakePhoto) })
-        if (canSwitchCamera) {
+        Shutter(
+            enabled = state.shutterEnabled,
+            onClick = { onAction(CaptureAction.TakePhoto) },
+            description = stringResource(
+                if (state.location.allowsShutter) R.string.action_take_photo else R.string.shutter_waiting_location
+            )
+        )
+        if (state.canSwitchCamera) {
             CameraIconButton(
                 Icons.Outlined.Cameraswitch,
                 stringResource(R.string.action_switch_camera),
@@ -221,6 +291,47 @@ private fun BottomControls(canSwitchCamera: Boolean, processing: Boolean, onActi
             ) { onAction(CaptureAction.SwitchCamera) }
         } else {
             Spacer(Modifier.size(HashLensTheme.sizes.minTouchTarget))
+        }
+    }
+}
+
+/** Explicação antes do pedido de permissão de localização (030 contracts/ui-states.md §2). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LocationExplanationDialog(onAction: (CaptureAction) -> Unit) {
+    BasicAlertDialog(onDismissRequest = { onAction(CaptureAction.DismissLocationExplanation) }) {
+        LocationExplanationCard(onAction)
+    }
+}
+
+/** Conteúdo do diálogo, também desenhado pela moldura dos previews ([CaptureSamples.LocationExplanation]). */
+@Composable
+private fun LocationExplanationCard(onAction: (CaptureAction) -> Unit) {
+    val spacing = HashLensTheme.spacing
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(Modifier.padding(spacing.xl), verticalArrangement = Arrangement.spacedBy(spacing.lg)) {
+            Text(
+                stringResource(R.string.location_explanation_title),
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
+            )
+            Text(
+                stringResource(R.string.location_explanation_message),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(spacing.sm)) {
+                TextButton(onClick = { onAction(CaptureAction.DismissLocationExplanation) }) {
+                    Text(stringResource(R.string.action_not_now))
+                }
+                TextButton(onClick = { onAction(CaptureAction.ContinueLocationExplanation) }) {
+                    Text(stringResource(R.string.action_continue))
+                }
+            }
         }
     }
 }
@@ -274,7 +385,44 @@ private fun CapturePermissionSettingsPreview() = HashLensTheme { CaptureSamples.
 @Composable
 private fun CaptureErrorPreview() = HashLensTheme { CaptureSamples.Error() }
 
+@PreviewLightDark
+@PreviewFontScale
+@Composable
+private fun CaptureLocationSearchingPreview() = HashLensTheme { CaptureSamples.LocationSearching() }
+
+@PreviewLightDark
+@PreviewFontScale
+@Composable
+private fun CaptureLocationReadyPreview() = HashLensTheme { CaptureSamples.LocationReady() }
+
+@PreviewLightDark
+@Composable
+private fun CaptureLocationApproximatePreview() = HashLensTheme { CaptureSamples.LocationApproximate() }
+
+@PreviewLightDark
+@Composable
+private fun CaptureLocationServiceDisabledPreview() = HashLensTheme { CaptureSamples.LocationServiceDisabled() }
+
+@PreviewLightDark
+@Composable
+private fun CaptureLocationUntrustedPreview() = HashLensTheme { CaptureSamples.LocationUntrusted() }
+
+@PreviewLightDark
+@PreviewFontScale
+@Composable
+private fun CaptureLocationExplanationPreview() = HashLensTheme { CaptureSamples.LocationExplanation() }
+
+@PreviewLightDark
+@Composable
+private fun CaptureLocationDeniedPreview() = HashLensTheme { CaptureSamples.LocationDenied() }
+
+@Preview
+@Composable
+private fun CaptureLocationDeniedSettingsPreview() = HashLensTheme { CaptureSamples.LocationPermanentlyDenied() }
+
 /** Estados da Câmera (ux.md §4.4), compartilhados por previews e screenshot tests. */
+// Um composable por estado da tela, como os outros *Samples
+@Suppress("TooManyFunctions")
 object CaptureSamples {
     @Composable
     fun Ready() = CaptureScreen(CaptureUiState(), onAction = {}, viewfinder = { SampleViewfinder(it) })
@@ -298,4 +446,51 @@ object CaptureSamples {
 
     @Composable
     fun Error() = CaptureScreen(CaptureUiState(camera = CameraState.Error), onAction = {})
+
+    @Composable
+    fun LocationSearching() = WithLocation(CaptureUiState(location = LocationStatus.Searching))
+
+    @Composable
+    fun LocationReady() =
+        WithLocation(CaptureUiState(location = LocationStatus.Ready(PRECISE_METERS, approximate = false)))
+
+    @Composable
+    fun LocationApproximate() =
+        WithLocation(CaptureUiState(location = LocationStatus.Ready(APPROXIMATE_METERS, approximate = true)))
+
+    @Composable
+    fun LocationServiceDisabled() = WithLocation(CaptureUiState(location = LocationStatus.ServiceDisabled))
+
+    @Composable
+    fun LocationUntrusted() = WithLocation(CaptureUiState(location = LocationStatus.Untrusted))
+
+    @Composable
+    fun LocationDenied() = WithLocation(CaptureUiState(locationNotice = PermissionStatus.Denied))
+
+    @Composable
+    fun LocationPermanentlyDenied() = WithLocation(CaptureUiState(locationNotice = PermissionStatus.PermanentlyDenied))
+
+    /**
+     * Explicação antes da permissão, sobre a câmera. Moldura como a da folha de carteira: o diálogo
+     * abre numa janela própria, que o Robolectric não captura.
+     */
+    @Composable
+    fun LocationExplanation() = Box(Modifier.fillMaxSize()) {
+        Ready()
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.scrim.copy(alpha = DIALOG_SCRIM_ALPHA))
+                .padding(HashLensTheme.spacing.xl),
+            contentAlignment = Alignment.Center
+        ) { LocationExplanationCard(onAction = {}) }
+    }
+
+    @Composable
+    private fun WithLocation(state: CaptureUiState) =
+        CaptureScreen(state, onAction = {}, viewfinder = { SampleViewfinder(it) })
+
+    private const val DIALOG_SCRIM_ALPHA = 0.32f
+    private const val PRECISE_METERS = 7.6f
+    private const val APPROXIMATE_METERS = 1600f
 }
